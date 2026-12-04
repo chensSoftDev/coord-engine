@@ -564,3 +564,49 @@ test('pass reaffirmation still rejects own post-pass commits outside the stage s
     return true;
   });
 });
+
+test('a repair supplement preserves both review rounds and only authorizes the recorded file revision', async t => {
+  const s = setup(t);
+  const first = await protocol.recordReview({ ...s.args, report: s.report([finding]) });
+  const second = await protocol.recordReview({ ...s.args, report: s.report([finding]) });
+  writeFileSync(join(s.cwd, 'task.mjs'), 'export const save = () => "saved";\n');
+  writeFileSync(join(s.cwd, 'task.test.mjs'), '// persist after reopening\n');
+  commit(s.cwd);
+  const supplement = { reviewId: second.reviewId, reason: 'Record the omitted persistence regression test.', paths: ['task.test.mjs'] };
+  const extend = (report = supplement) => protocol.supplementReviewRepairScope({ ...s.args, report });
+  const verify = () => protocol.verifyReview({ ...s.args, report: { schemaVersion: 1, requirementId: s.requirement.id, stage: s.args.stage,
+    subjectFingerprint: s.report().subjectFingerprint, reviewId: second.reviewId, closedFindingIds: [finding.id], remainingFindingIds: [], feedbackIds: ['FB-001'] } });
+  await assert.rejects(verify(), { code: 'REVIEW_REPAIR_SCOPE_EXCEEDED' });
+  await assert.rejects(extend({ ...supplement, reviewId: first.reviewId }), { code: 'REVIEW_SUPPLEMENT_INVALID' });
+  for (const path of ['README.md', 'task.mjs', '../task.test.mjs', '*.test.mjs']) {
+    await assert.rejects(extend({ ...supplement, paths: [path] }), { code: 'REVIEW_SUPPLEMENT_INVALID' });
+  }
+  const result = await extend();
+  assert.deepEqual(await extend(), result);
+  const { rounds, repairSupplement, readiness } = protocol.showReview({ ...s, stage: s.args.stage });
+  assert.deepEqual(rounds.map(round => round.reportHash), [first.reportHash, second.reportHash]);
+  assert.equal(readiness.ok, false);
+  assert.deepEqual(repairSupplement, {
+    schemaVersion: 1, reviewId: second.reviewId, reportHash: second.reportHash,
+    candidateCommit: runGit(s.cwd, ['rev-parse', 'HEAD']).trim(),
+    actor: second.actor, recordedAt: result.recordedAt, reason: supplement.reason, paths: supplement.paths,
+  });
+  await assert.rejects(extend({ ...supplement, reason: 'Replace the historical scope.' }), { code: 'REVIEW_SUPPLEMENT_EXISTS' });
+  await assert.rejects(protocol.recordReview({ ...s.args, report: s.report() }), { code: 'REVIEW_ROUND_LIMIT' });
+
+  writeFileSync(join(s.cwd, 'unrelated.mjs'), 'export const unrelated = true;\n');
+  commit(s.cwd);
+  await assert.rejects(verify(), error => error.code === 'REVIEW_REPAIR_SCOPE_EXCEEDED' && error.data.paths.includes('unrelated.mjs'));
+  runGit(s.cwd, ['revert', '--no-edit', 'HEAD']);
+  writeFileSync(join(s.cwd, 'task.test.mjs'), '// unreviewed content\n');
+  commit(s.cwd);
+  await assert.rejects(verify(), { code: 'REVIEW_REPAIR_SCOPE_EXCEEDED' });
+  runGit(s.cwd, ['revert', '--no-edit', 'HEAD']);
+  const verified = await verify();
+  assert.match(verified.repairSupplementHash, /^[a-f0-9]{64}$/);
+  assert.equal(protocol.evaluateReviewReadiness({ ...s, stage: s.args.stage }).ok, true);
+
+  const factPath = 'review-repair-supplements/I-002/implementation/epoch-0/round-2.json';
+  s.snapshot.writeJson(factPath, { ...repairSupplement, reason: 'The stored fact was altered.' });
+  assert.throws(() => protocol.showReview({ ...s, stage: s.args.stage }), { code: 'REVIEW_FACT_INVALID' });
+});

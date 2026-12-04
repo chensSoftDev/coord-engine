@@ -166,6 +166,7 @@ const ORIGINAL_COMMAND_OPTION_WHITELIST = new Map(Object.entries({
   'review prepare': ['stage'],
   'review show': ['stage'],
   'review record': ['stage', 'report'],
+  'review supplement': ['stage', 'report'],
   'review verify': ['stage', 'report'],
   'environment prepare': ['app', 'base-url'],
   'environment record': ['app', 'base-url'],
