@@ -51,3 +51,24 @@ test('CLI rejects traversal, symlink reports and malformed JSON before mutation'
   await assert.rejects(s.call('record', { report: reportPath }), { code: 'REVIEW_REPORT_INVALID' });
   assert.equal((await s.store.readSnapshot()).sha, before);
 });
+
+test('the review CLI writes and exposes an independently audited repair supplement', async t => {
+  const s = await setup(t);
+  const reportPath = `${s.doc}/reviews/implementation-round-1.json`;
+  const prepare = async () => ({ schemaVersion: 1, requirementId: 'I-002', stage: 'implementation',
+    subjectFingerprint: (await s.call('prepare')).data.subjectFingerprint,
+    verdict: 'needs-fix', findings: [{ id: 'TEST-REPAIR', priority: 'P1', message: 'Keep its persistence contract.', paths: ['task.mjs'] }], feedbackIds: [] });
+  writeFileSync(join(s.cwd, reportPath), JSON.stringify(await prepare()));
+  await s.call('record', { report: reportPath });
+  const original = await s.call('record', { report: reportPath });
+  writeFileSync(join(s.cwd, 'task.test.mjs'), '// regression witness\n');
+  runGit(s.cwd, ['add', 'task.test.mjs']);
+  runGit(s.cwd, ['commit', '-m', 'test: add omitted regression file']);
+  writeFileSync(join(s.cwd, reportPath), JSON.stringify({ reviewId: original.data.reviewId, reason: 'Omitted test fixture file.', paths: ['task.test.mjs'] }));
+  const result = await s.call('supplement', { report: reportPath });
+  const after = await s.store.readSnapshot();
+  assert.equal(after.readJson('reviews/I-002/implementation/epoch-0/round-2.json').reportHash, original.data.reportHash);
+  assert.equal(after.readJson('review-repair-supplements/I-002/implementation/epoch-0/round-2.json').actor.user, 'owner');
+  assert.equal((await s.call('show')).data.repairSupplement.candidateCommit, result.data.candidateCommit);
+  assert.equal((await s.call('show')).data.readiness.ok, false);
+});
