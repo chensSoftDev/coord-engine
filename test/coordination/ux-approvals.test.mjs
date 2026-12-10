@@ -147,6 +147,33 @@ test('workflow v2 UX approval binds feedback definitions but allows traceability
   ] }));
   runGit(cwd, ['add', '.']); runGit(cwd, ['commit', '-m', 'test: change feedback decision']);
   assert.deepEqual(evaluateUxReadiness({ snapshot: await store.readSnapshot(), cwd, requirement }).missing, ['refresh_ux_approval']);
+
+  const attemptId = 'attempt-0123456789abcdef';
+  const candidate = { requirementId: id, attemptId, candidateId: 'original-candidate',
+    branch: runGit(cwd, ['branch', '--show-current']), commit: runGit(cwd, ['rev-parse', 'HEAD']),
+    version: requirement.version, validationEpoch: 0 };
+  const candidatePath = `acceptance/${id}/${attemptId}.json`;
+  await store.update({ operation: 'preserve an already frozen candidate', mutate(snapshot) {
+    snapshot.writeJson(`requirements/${id}.json`, { ...snapshot.readJson(`requirements/${id}.json`),
+      lifecycle: 'user_acceptance', acceptanceWorkflowVersion: 1 });
+    snapshot.writeJson(candidatePath, candidate);
+    snapshot.writeJson(`acceptance/${id}/current.json`, { schemaVersion: 1, requirementId: id, attemptId, state: 'active' });
+  } });
+  const refresh = { store, cwd, id, authorizedBy: 'owner', instructionRef: 'user-message:accept-frozen-candidate', session, clock };
+  const screen = join(cwd, `apps/ux-prototype/src/scenarios/${id}/TaskScreen.tsx`);
+  const originalScreen = runGit(cwd, ['show', `HEAD:apps/ux-prototype/src/scenarios/${id}/TaskScreen.tsx`]);
+  writeFileSync(screen, 'export const TaskScreen = () => <button>Delete</button>;\n');
+  runGit(cwd, ['add', '.']); runGit(cwd, ['commit', '-m', 'test: change frozen prototype']);
+  await assert.rejects(recordUxApproval(refresh), { code: 'UX_APPROVAL_FROZEN_PACKAGE_MISMATCH' });
+  writeFileSync(screen, `${originalScreen}\n`);
+  runGit(cwd, ['add', '.']); runGit(cwd, ['commit', '-m', 'test: restore frozen prototype']);
+  const refreshed = await recordUxApproval(refresh);
+  const updated = await store.readSnapshot();
+  assert.equal(refreshed.acceptanceAttemptId, attemptId);
+  assert.equal(evaluateUxReadiness({ snapshot: updated, cwd, requirement }).ok, true);
+  assert.deepEqual(updated.readJson(candidatePath), candidate);
+  assert.equal(updated.readJson(`requirements/${id}.json`).lifecycle, 'user_acceptance');
+  assert.equal(updated.has(candidatePath.replace(/\.json$/, '-decision.json')), false);
 });
 
 test('v1 approvals are grandfathered once the living prototype retires scenarios', async (t) => {

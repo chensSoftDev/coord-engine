@@ -5,7 +5,7 @@ import test from 'node:test';
 
 import { main, parseArgs } from '../../lib/coordination/cli.mjs';
 import { GitCoordinationStore } from '../../lib/coordination/git-store.mjs';
-import { acquireLease } from '../../lib/coordination/leases.mjs';
+import { acquireLease, lockFromSnapshot } from '../../lib/coordination/leases.mjs';
 import {
   bindRequirementVersion,
   claimRequirement,
@@ -126,6 +126,28 @@ async function acquireDevLease(context) {
     clock: context.clock,
   });
 }
+
+test('freeze cannot open user acceptance without current UX approval or consume the dev lease', async t => {
+  const context = await setupFreezeCliFixture(t);
+  await acquireDevLease(context);
+  const requirementPath = `requirements/${context.id}.json`;
+  await context.store.update({ operation: 'enroll UI acceptance', mutate(snapshot) {
+    snapshot.writeJson(requirementPath, { ...snapshot.readJson(requirementPath),
+      workflowVersion: 2, lifecycle: 'testing', uxImpact: 'admin-ui', acceptanceWorkflowVersion: 1 });
+  } });
+  const snapshotPath = writeDeploymentSnapshot(context.fixture.tempRoot, {
+    commit: runGit(context.fixture.clientA, ['rev-parse', 'HEAD']),
+  });
+  const args = ['freeze', 'enter', 'dev', '--requirement', context.id, '--candidate', 'candidate-1',
+    '--evidence', 'b'.repeat(64), '--deployment-snapshot', snapshotPath, '--json'];
+  const { exitCode, memory } = await runCli(args, context);
+  assert.equal(exitCode, 14);
+  assert.equal(stderrJson(memory).code, 'FREEZE_UX_APPROVAL_REQUIRED');
+  const snapshot = await context.store.readSnapshot();
+  assert.equal(snapshot.has('freezes/dev.json'), false);
+  assert.equal(snapshot.readJson(requirementPath).lifecycle, 'testing');
+  assert.equal(lockFromSnapshot(snapshot, 'dev').active.holder.id, context.id);
+});
 
 test('freeze is discoverable through help and the argument parser', async () => {
   const memory = createMemoryIo();
