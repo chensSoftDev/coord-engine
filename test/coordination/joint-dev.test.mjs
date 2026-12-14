@@ -243,3 +243,23 @@ test('an old snapshot cannot be registered on a newer train tip', async t => {
   assert.equal((await cli(deploy, true)).code, 'JOINT_CANDIDATE_MISMATCH');
   assert.equal((await store.readSnapshot()).has('deployments/dev.json'), false);
 });
+
+test('joint registration retires covered invalidated mixed identities for all members, never active ones', async t => {
+  const { cli, deploy, store } = await setup(t);
+  const mixedPath = id => 'environments/' + id + '/mixed-dev.json';
+  const record = invalidated => store.update({ operation: 'fixture prior mixed dev', mutate(snapshot) {
+    for (const id of ids) snapshot.writeJson(mixedPath(id), { mode: 'mixed-dev', requirementId: id, frontend: { app: 'web' },
+      invalidated: id === ids[0] || invalidated, invalidatedAt: '2026-10-25T01:00:00Z' });
+  } });
+  await record(false);
+  assert.equal((await cli(deploy, true)).code, 'JOINT_MEMBER_INVALID');
+  const before = await store.readSnapshot();
+  assert.ok(ids.every(id => before.has(mixedPath(id))) && !before.has('deployments/dev.json'));
+  await record(true);
+  const { retiredJointEnvironments } = (await cli(deploy)).data;
+  const after = await store.readSnapshot();
+  for (const id of ids) {
+    assert.equal(after.has(mixedPath(id)), false);
+    assert.equal(after.readJson(retiredJointEnvironments[id]).environment.requirementId, id);
+  }
+});
