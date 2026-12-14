@@ -84,6 +84,7 @@ const MODULES = [
 // declare-resources --auto, requirement cancel):
 // it is the current contract, not a historical snapshot.
 const ORIGINAL_COMMAND_OPTION_WHITELIST = new Map(Object.entries({
+  'backlog milestones': ['version'],
   'backlog generate': ['check'],
   stats: [],
   'closure sweep': [],
@@ -105,6 +106,7 @@ const ORIGINAL_COMMAND_OPTION_WHITELIST = new Map(Object.entries({
   'train promote': ['commit'],
   'train show': [],
   'train close': [],
+  'requirement retitle': ['title', 'reason'],
   'requirement claim': ['type', 'title', 'profile', 'ux-impact', 'migration'],
   'requirement start': ['type', 'title', 'profile', 'ux-impact', 'topic', 'migration', 'version', 'bump', 'join-version'],
   'requirement set-ux-impact': ['reason'],
